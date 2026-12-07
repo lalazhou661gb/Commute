@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>通勤時刻計算</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet">
+<style>
+/* VOICE: calm, exact, a station timetable you trust at 7am
+   IDEA: a Taipei Metro platform departure board / route strip
+   PICTURE: the live itinerary itself — large hanging times on a coloured line strip
+   COLOUR+TYPE: white/near-black, line colours green #008659, blue #0070BD, airport purple #8246AF, alert red; Noto Sans TC
+   LAYOUT: controls on top in one column, verdict big, timeline, then options table and settings */
+:root{color-scheme:light dark;--bg:light-dark(#f4f3f0,#121314);--card:light-dark(#fff,#1c1d1f);--ink:light-dark(#141414,#ececec);--mut:light-dark(#62625f,#a2a29e);--line:light-dark(#dcdad5,#333436);--g:#008659;--b:#0070BD;--p:#8246AF;--r:#d6312a;--ok:light-dark(#0a7a45,#4fd08c)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Noto Sans TC",system-ui,sans-serif;overflow-x:clip}
+.wrap{max-width:760px;margin:0 auto;padding:20px max(4vw,14px) 60px}
+h1{font-size:30px;line-height:1.1;margin:4px 0 2px;font-weight:900}
+.mut{color:var(--mut)}.sm{font-size:13px}
+button,input,select{font:inherit;color:inherit}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body><div class="wrap">
+<style>
+.seg{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
+.seg button{min-height:44px;padding:0 16px;border:1.5px solid var(--line);background:var(--card);border-radius:999px;cursor:pointer;font-weight:500}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.seg.big button{font-size:17px;padding:0 22px}
+button:focus-visible,input:focus-visible{outline:3px solid var(--b);outline-offset:2px}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:8px 0}
+input[type=time]{font-size:22px;font-weight:700;min-height:48px;padding:4px 12px;border:1.5px solid var(--line);border-radius:10px;background:var(--card)}
+.ghost{min-height:44px;padding:0 14px;border:1.5px dashed var(--line);border-radius:10px;background:none;cursor:pointer}
+.wk{margin-top:8px;padding:8px 12px;border-radius:10px;background:light-dark(#fff3d6,#3b3220);font-size:14px}.wk.on{background:var(--r);color:#fff}
+.go{width:100%;min-height:56px;margin:12px 0 4px;border:0;border-radius:14px;background:var(--g);color:#fff;font-size:19px;font-weight:700;cursor:pointer}.go.on{background:var(--ink);color:var(--bg)}
+.lbl{font-size:13px;color:var(--mut);width:100%;margin-top:6px}
+</style>
+<h1>通勤時刻計算</h1>
+<div class="sm mut">所有時間都是「到達時間」</div><div id="wk" class="wk"><b>平日時刻表（週一至週五）</b>，週末和國定假日班距不同，不適用。</div>
+<div class="seg big" id="dir"><button data-v="go">上班</button><button data-v="back">下班</button></div>
+<div id="ctl"></div>
+
+<style>
+.verdict{margin:18px 0 8px;padding:18px 20px;border-radius:14px;background:var(--card);border:1px solid var(--line)}
+.verdict .big{font-size:clamp(30px,8vw,44px);font-weight:900;line-height:1.05;white-space:nowrap}
+.verdict .big span{color:var(--mut);font-weight:500;font-size:.55em;margin:0 6px}
+.verdict .note{margin-top:6px}
+.bad{color:var(--r);font-weight:700}.good{color:var(--ok);font-weight:700}
+.tl{list-style:none;margin:10px 0 0;padding:0;background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.tl li{display:grid;grid-template-columns:72px 22px minmax(0,1fr);gap:0 10px;padding:0 16px}
+.tl .t{font-size:22px;font-weight:700;white-space:nowrap;padding-top:10px;font-variant-numeric:tabular-nums}
+.tl .rail{position:relative}
+.tl .rail::before{content:"";position:absolute;left:9px;top:0;bottom:0;width:4px;background:var(--c,var(--line))}
+.tl li:first-child .rail::before{top:20px}.tl li:last-child .rail::before{bottom:calc(100% - 20px)}
+.tl .dot{position:absolute;left:3px;top:14px;width:16px;height:16px;border-radius:50%;background:var(--card);border:4px solid var(--d,var(--ink))}
+.tl .x{padding:10px 0 12px}
+.tl .wk-i{position:absolute;left:-3px;top:9px;width:28px;height:28px;padding:3px;border-radius:50%;background:var(--card);fill:var(--mut)}
+.tl .x b{font-size:17px}
+.tl .walk .rail::before{background:repeating-linear-gradient(var(--line) 0 5px,transparent 5px 9px)}
+.chip{display:inline-block;font-size:13px;padding:1px 8px;border-radius:6px;margin:3px 6px 0 0;background:light-dark(#efeeea,#2a2b2d);white-space:nowrap}
+.chip.w{background:light-dark(#fff3d6,#3b3220)}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin-top:8px}
+.card{display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:12px 14px;border:1.5px solid var(--line);border-radius:12px;background:var(--card);cursor:pointer;text-align:left}
+.card b{font-size:22px;white-space:nowrap;font-variant-numeric:tabular-nums}.card.on{border-color:var(--g);box-shadow:inset 0 0 0 1.5px var(--g)}
+.now{margin:16px 0 0;padding:16px 18px;border-radius:14px;color:#fff}.now.g{background:var(--g)}.now.y{background:#c77700}.now.r{background:var(--r)}
+.now .nb{font-size:clamp(30px,8vw,40px);font-weight:900;line-height:1.15}
+.tbl{margin-top:22px}
+.rc{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin-top:6px}
+.ck{min-height:44px;padding:0 18px;border-radius:10px;border:1.5px solid var(--line);background:var(--card);font-weight:700;cursor:pointer}
+.ck.nx{background:var(--g);border-color:var(--g);color:#fff}
+.ed{font-size:16px;padding:2px 6px;border:1px solid var(--line);border-radius:8px;background:var(--bg);min-height:36px}
+.done{font-weight:700}.mini{min-height:36px;padding:0 10px;border:1px solid var(--line);border-radius:8px;background:none;cursor:pointer;font-size:14px}
+h3{font-size:16px;margin:16px 0 6px}textarea{width:100%;font:14px/1.4 monospace;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
+#log{margin-top:22px}
+.alt{margin-top:10px;padding:12px 16px;border-radius:12px;border:1.5px dashed var(--line)}
+</style>
+<div id="out"></div>
+
+<style>
+h2{font-size:20px;margin:28px 0 6px}
+table{width:100%;border-collapse:collapse;background:var(--card);border-radius:12px;overflow:hidden;border:1px solid var(--line)}
+th,td{padding:9px 8px;font-size:15px;text-align:left;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums;white-space:nowrap}
+th{font-size:13px;color:var(--mut);font-weight:500}
+tr.sel td{background:light-dark(#eef6f1,#16281f);font-weight:700}
+tbody tr{cursor:pointer}
+.scroll{overflow-x:auto}
+</style>
+<div id="opts"></div>
+
+<style>
+details{margin-top:28px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:6px 16px}
+summary{min-height:44px;display:flex;align-items:center;cursor:pointer;font-weight:700}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:8px 16px;padding:8px 0 14px}
+.grid label{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:15px}
+.grid input{width:64px;font-size:16px;min-height:40px;padding:2px 8px;border:1.5px solid var(--line);border-radius:8px;background:var(--bg);text-align:right}
+.rules{font-size:14px;color:var(--mut);padding-left:18px}
+</style>
+<details id="log"></details>
+<details id="set"><summary>設定與假設（可修改）</summary>
+<div class="grid" id="grid"></div>
+<ul class="rules">
+<li>時刻表是離站時間，列車約在離站前 1 分進站，所以要在列車進站前到月台。</li><li>「等車」＝到月台後等列車進站的時間（列車在離站前約 1 分進站）。出門那段可以靠晚一點出門縮短；轉乘那段由班距決定。</li><li>「快走」假設家→台電月台能省下設定的分鐘數。</li><li>國定假日（平日放假）時刻表也不適用。</li>
+<li>土城下班在西門轉綠線：用西門站往新店時刻表。林口下班在北門上綠線：用北門站時刻表。</li>
+<li>往土城：亞東醫院區間車（時刻表底線班次）不會到土城，已排除。</li>
+<li>往公館、萬隆、景美、大坪林：台電大樓區間車不會往南開，已排除；到古亭、台電可搭。</li>
+<li>機捷用你 Excel 的實際抵達時間（回程直達約 23 分、普通約 28 分）。區間車＝普通車。</li>
+<li>捷運回程車程比照去程。西門站兩線轉乘不同月台，預設 3 分。</li>
+</ul>
+<button class="ghost" id="reset">恢復預設值</button>
+</details>
+
+<script>
+{
+const D={"bm_south":[[362,0],[366,0],[373,0],[380,0],[387,0],[395,0],[400,0],[405,0],[408,0],[413,0],[419,0],[424,0],[428,0],[432,0],[436,0],[441,0],[444,0],[448,0],[452,0],[456,0],[459,1],[462,0],[465,0],[468,0],[471,1],[474,0],[477,0],[479,0],[483,1],[486,0],[491,0],[495,1],[498,0],[501,0],[504,0],[507,1],[510,0],[513,0],[516,0],[519,1],[522,0],[525,0],[528,0],[531,1],[534,0],[537,0],[540,1],[543,0],[547,0],[550,1],[554,0],[557,0],[560,1],[563,0],[566,0],[571,0],[575,1],[579,0],[585,0],[591,0],[598,0],[605,0],[612,0],[619,0],[627,0],[634,0],[641,0],[648,0],[655,0],[663,0],[670,0],[677,0],[684,0],[691,0],[699,0],[706,0],[713,0],[720,0],[727,0],[735,0],[742,0],[749,0],[756,0],[763,0],[771,0],[778,0],[785,0],[792,0],[799,0],[807,0],[814,0],[821,0],[828,0],[835,0],[843,0],[850,0],[857,0],[864,0],[871,0],[879,0],[886,0],[893,0],[900,0],[907,0],[915,0],[922,0],[929,0],[936,0],[943,0],[951,0],[958,0],[965,0],[972,0],[979,0],[987,0],[994,0],[1000,0],[1004,0],[1008,0],[1012,0],[1015,0],[1019,0],[1022,0],[1026,0],[1029,0],[1033,0],[1036,0],[1040,0],[1043,0],[1047,0],[1050,0],[1054,0],[1057,0],[1061,0],[1064,0],[1068,0],[1071,0],[1075,0],[1078,0],[1082,0],[1085,0],[1088,0],[1092,0],[1096,0],[1099,0],[1103,0],[1106,0],[1110,0],[1113,0],[1117,0],[1120,0],[1124,0],[1127,0],[1131,0],[1134,0],[1138,0],[1141,0],[1146,0],[1152,0],[1157,0],[1162,0],[1167,0],[1172,0],[1177,0],[1181,0],[1185,0],[1190,0],[1194,0],[1198,0],[1201,0],[1204,0],[1207,0],[1213,0],[1218,0],[1224,0],[1229,0],[1236,0],[1241,0],[1247,0],[1253,0],[1259,0],[1265,0],[1269,0],[1273,0],[1278,0],[1284,0],[1290,0],[1295,0],[1301,0],[1306,0],[1310,0],[1314,0],[1318,0],[1323,0],[1329,0],[1336,0],[1342,0],[1349,0],[1355,0],[1362,0],[1368,0],[1375,0],[1381,0],[1388,0],[1393,0],[1401,0],[1411,0],[1417,0],[1429,0],[1441,0],[1453,0],[1461,0],[1474,0],[1488,0]],"xm_west":[[363,0],[371,0],[376,0],[382,0],[388,0],[397,0],[402,0],[406,0],[412,0],[418,0],[424,0],[430,0],[433,0],[437,0],[439,1],[442,0],[445,0],[448,1],[453,0],[456,1],[458,0],[461,0],[464,1],[467,0],[469,1],[471,0],[475,0],[478,1],[482,0],[485,1],[488,0],[491,1],[495,0],[499,1],[502,0],[505,1],[508,0],[512,1],[515,0],[517,1],[519,0],[522,1],[524,0],[526,1],[529,0],[531,1],[534,0],[538,1],[540,0],[543,1],[545,0],[548,0],[551,1],[554,0],[557,0],[560,0],[563,1],[567,0],[570,0],[573,1],[577,0],[580,0],[583,1],[586,0],[590,0],[593,1],[596,0],[599,1],[603,0],[606,1],[609,0],[612,1],[614,0],[617,1],[621,0],[626,1],[630,0],[635,1],[639,0],[644,1],[648,0],[653,1],[657,0],[662,1],[666,0],[671,1],[675,0],[680,1],[684,0],[689,1],[693,0],[698,1],[702,0],[707,1],[711,0],[716,1],[720,0],[725,1],[729,0],[734,1],[738,0],[743,1],[747,0],[752,1],[756,0],[761,1],[765,0],[770,1],[774,0],[779,1],[783,0],[788,1],[792,0],[797,1],[801,0],[806,1],[810,0],[815,1],[819,0],[824,1],[828,0],[833,1],[837,0],[842,1],[846,0],[851,1],[855,0],[860,1],[864,0],[869,1],[873,0],[878,1],[882,0],[887,1],[891,0],[896,1],[900,0],[905,1],[909,0],[914,1],[918,0],[923,1],[927,0],[932,0],[936,0],[940,1],[945,0],[950,1],[954,0],[958,1],[963,0],[968,1],[972,0],[977,1],[981,0],[986,1],[990,0],[995,0],[998,1],[1002,0],[1005,1],[1010,0],[1013,1],[1017,0],[1020,1],[1024,0],[1028,1],[1031,0],[1035,1],[1038,0],[1042,1],[1045,0],[1049,1],[1052,0],[1056,1],[1059,0],[1063,1],[1066,0],[1068,1],[1071,0],[1074,1],[1077,0],[1079,1],[1082,0],[1085,1],[1087,0],[1090,1],[1093,0],[1095,1],[1097,0],[1100,1],[1102,0],[1104,1],[1107,0],[1109,1],[1111,0],[1114,0],[1116,0],[1118,1],[1121,0],[1123,1],[1125,0],[1128,0],[1130,0],[1133,1],[1135,0],[1138,1],[1140,0],[1143,0],[1146,1],[1149,0],[1152,1],[1156,0],[1159,1],[1163,0],[1167,1],[1171,0],[1175,1],[1178,0],[1182,1],[1185,0],[1189,1],[1192,0],[1196,1],[1199,0],[1203,1],[1206,0],[1210,1],[1213,0],[1217,1],[1220,0],[1224,1],[1227,0],[1231,1],[1234,0],[1238,1],[1241,0],[1245,1],[1248,0],[1252,1],[1255,0],[1259,1],[1262,0],[1266,1],[1269,0],[1273,1],[1276,0],[1280,1],[1283,0],[1287,1],[1290,0],[1294,1],[1297,0],[1301,1],[1304,0],[1308,1],[1311,0],[1315,1],[1318,0],[1322,1],[1325,0],[1329,1],[1332,0],[1335,1],[1339,0],[1342,1],[1346,0],[1349,1],[1353,0],[1356,1],[1360,0],[1363,1],[1367,0],[1370,1],[1374,0],[1377,1],[1381,0],[1384,1],[1388,0],[1391,1],[1395,0],[1398,1],[1402,0],[1405,1],[1409,0],[1415,0],[1422,0],[1431,0],[1438,0],[1446,0],[1455,0],[1462,0],[1474,0],[1483,0],[1492,0]],"tc_east":[[365,0],[372,0],[380,0],[385,0],[392,0],[400,0],[408,0],[414,0],[419,0],[426,0],[432,0],[438,0],[444,0],[450,0],[455,0],[459,0],[463,0],[467,0],[471,0],[476,0],[480,0],[485,0],[489,0],[493,0],[497,0],[502,0],[506,0],[514,0],[521,0],[528,0],[534,0],[541,0],[547,0],[554,0],[560,0],[567,0],[570,0],[575,0],[580,0],[584,0],[589,0],[593,0],[598,0],[602,0],[607,0],[611,0],[615,0],[620,0],[625,0],[629,0],[638,0],[647,0],[656,0],[665,0],[674,0],[683,0],[692,0],[701,0],[710,0],[719,0],[728,0],[737,0],[746,0],[755,0],[764,0],[773,0],[782,0],[791,0],[800,0],[809,0],[818,0],[827,0],[836,0],[845,0],[854,0],[863,0],[872,0],[881,0],[890,0],[899,0],[908,0],[917,0],[926,0],[935,0],[944,0],[949,0],[955,0],[959,0],[967,0],[976,0],[985,0],[994,0],[1002,0],[1009,0],[1016,0],[1023,0],[1030,0],[1037,0],[1045,0],[1052,0],[1058,0],[1065,0],[1071,0],[1078,0],[1084,0],[1091,0],[1097,0],[1103,0],[1112,0],[1120,0],[1126,0],[1129,0],[1134,0],[1137,0],[1140,0],[1145,0],[1149,0],[1152,0],[1155,0],[1160,0],[1164,0],[1170,0],[1173,0],[1178,0],[1185,0],[1192,0],[1199,0],[1206,0],[1213,0],[1220,0],[1227,0],[1234,0],[1241,0],[1248,0],[1255,0],[1262,0],[1269,0],[1276,0],[1283,0],[1290,0],[1297,0],[1304,0],[1311,0],[1318,0],[1325,0],[1332,0],[1339,0],[1346,0],[1354,0],[1362,0],[1370,0],[1378,0],[1387,0],[1395,0],[1402,0],[1407,0],[1414,0],[1422,0],[1430,0],[1438,0],[1445,0]],"td_north":[[362,0],[369,0],[372,0],[378,0],[381,0],[386,0],[390,0],[394,0],[398,0],[401,0],[406,0],[411,0],[415,0],[418,0],[421,0],[424,0],[427,0],[430,0],[433,0],[437,0],[440,0],[443,0],[446,0],[450,0],[453,0],[457,0],[461,0],[463,0],[466,0],[470,0],[473,0],[475,0],[478,0],[481,0],[484,0],[486,0],[490,0],[493,0],[496,0],[498,0],[502,0],[505,0],[509,0],[511,0],[514,0],[517,0],[520,0],[522,0],[527,0],[531,0],[535,0],[541,0],[546,0],[550,0],[554,0],[561,0],[568,0],[572,0],[578,0],[584,0],[590,0],[596,0],[603,0],[610,0],[618,0],[625,0],[632,0],[639,0],[646,0],[654,0],[661,0],[668,0],[675,0],[682,0],[690,0],[697,0],[704,0],[711,0],[718,0],[726,0],[733,0],[740,0],[747,0],[754,0],[762,0],[769,0],[776,0],[783,0],[790,0],[798,0],[805,0],[812,0],[819,0],[826,0],[834,0],[841,0],[848,0],[855,0],[862,0],[870,0],[877,0],[884,0],[891,0],[898,0],[906,0],[913,0],[920,0],[927,0],[934,0],[942,0],[949,0],[956,0],[963,0],[970,0],[976,0],[980,0],[984,0],[987,0],[991,0],[994,0],[998,0],[1001,0],[1005,0],[1009,0],[1012,0],[1015,0],[1019,0],[1022,0],[1026,0],[1029,0],[1033,0],[1038,0],[1040,0],[1043,0],[1047,0],[1051,0],[1054,0],[1057,0],[1061,0],[1065,0],[1068,0],[1071,0],[1076,0],[1078,0],[1082,0],[1085,0],[1089,0],[1093,0],[1097,0],[1101,0],[1104,0],[1107,0],[1110,0],[1114,0],[1117,0],[1120,0],[1124,0],[1128,0],[1131,0],[1135,0],[1139,0],[1142,0],[1145,0],[1148,0],[1152,0],[1156,0],[1159,0],[1162,0],[1166,0],[1171,0],[1176,0],[1181,0],[1186,0],[1192,0],[1199,0],[1205,0],[1211,0],[1217,0],[1222,0],[1226,0],[1231,0],[1236,0],[1241,0],[1246,0],[1252,0],[1258,0],[1264,0],[1269,0],[1276,0],[1282,0],[1288,0],[1294,0],[1301,0],[1307,0],[1314,0],[1321,0],[1328,0],[1335,0],[1342,0],[1348,0],[1355,0],[1361,0],[1368,0],[1375,0],[1384,0],[1393,0],[1405,0],[1417,0],[1429,0],[1441,0],[1452,0],[1460,0]],"ap_go":[[360,381,1],[368,394,0],[375,396,1],[383,409,0],[390,411,1],[398,424,0],[405,426,1],[413,439,0],[420,441,1],[428,454,0],[435,456,1],[443,469,0],[450,471,1],[458,484,0],[465,486,1],[473,499,0],[480,501,1],[488,514,0],[495,516,1],[503,529,0],[510,531,1],[518,544,0],[525,546,1],[533,559,0],[540,561,1],[548,574,0],[555,576,1],[563,589,0],[570,591,1],[578,604,0],[585,606,1],[593,619,0],[600,621,1],[608,634,0],[615,636,1],[623,649,0],[630,651,1],[638,664,0],[645,666,1],[653,679,0],[660,681,1],[668,694,0],[675,696,1],[683,709,0],[690,711,1],[698,724,0],[705,726,1],[713,739,0],[720,741,1],[728,754,0],[735,756,1],[743,769,0],[750,771,1],[758,784,0],[765,786,1],[773,799,0],[780,801,1],[788,814,0],[795,816,1],[803,829,0],[810,831,1],[818,844,0],[825,846,1],[833,859,0],[840,861,1],[848,874,0],[855,876,1],[863,889,0],[870,891,1],[878,904,0],[885,906,1],[893,919,0],[900,921,1],[908,934,0],[915,936,1],[923,949,0],[930,951,1],[938,964,0],[945,966,1],[953,979,0],[960,981,1],[968,994,0],[975,996,1],[983,1009,0],[990,1011,1],[998,1024,0],[1005,1026,1],[1013,1039,0],[1020,1041,1],[1028,1054,0],[1035,1056,1],[1043,1069,0],[1050,1071,1],[1058,1084,0],[1065,1086,1],[1073,1099,0],[1080,1101,1],[1084,1109,0],[1088,1114,0],[1095,1116,1],[1099,1124,0],[1103,1129,0],[1110,1131,1],[1114,1139,0],[1118,1144,0],[1125,1146,1],[1133,1159,0],[1140,1161,1],[1148,1174,0],[1155,1176,1],[1163,1189,0],[1170,1191,1],[1178,1204,0],[1185,1206,1],[1193,1219,0],[1200,1221,1],[1208,1234,0],[1215,1236,1],[1223,1249,0],[1230,1251,1],[1238,1264,0],[1245,1266,1],[1253,1279,0],[1260,1281,1],[1268,1294,0],[1275,1296,1],[1283,1309,0],[1290,1311,1],[1298,1324,0],[1305,1326,1],[1313,1339,0],[1320,1341,1],[1328,1354,0],[1335,1356,1],[1343,1369,0],[1350,1371,1],[1358,1384,0],[1365,1386,1],[1373,1399,0],[1380,1401,1],[1388,1416,0],[1403,1431,0],[1418,1446,0]],"ap_back":[[371,394,1],[373,401,0],[386,409,1],[388,416,0],[401,424,1],[403,431,0],[416,439,1],[418,446,0],[431,454,1],[433,461,0],[438,465,0],[446,469,1],[448,476,0],[453,480,0],[459,487,0],[463,491,0],[468,495,0],[476,499,1],[478,506,0],[483,510,0],[491,514,1],[493,521,0],[506,529,1],[508,536,0],[521,544,1],[523,551,0],[536,559,1],[538,566,0],[551,574,1],[553,581,0],[566,589,1],[568,596,0],[581,604,1],[583,611,0],[596,619,1],[598,626,0],[611,634,1],[613,641,0],[626,649,1],[628,656,0],[641,664,1],[643,671,0],[656,679,1],[658,686,0],[671,694,1],[673,701,0],[686,709,1],[688,716,0],[701,724,1],[703,731,0],[716,739,1],[718,746,0],[731,754,1],[733,761,0],[746,769,1],[748,776,0],[761,784,1],[763,791,0],[776,799,1],[778,806,0],[791,814,1],[793,821,0],[806,829,1],[808,836,0],[821,844,1],[823,851,0],[836,859,1],[838,866,0],[851,874,1],[853,881,0],[866,889,1],[868,896,0],[881,904,1],[883,911,0],[896,919,1],[898,926,0],[911,934,1],[913,941,0],[926,949,1],[928,956,0],[941,964,1],[943,971,0],[956,979,1],[958,986,0],[971,994,1],[973,1001,0],[986,1009,1],[988,1016,0],[1001,1024,1],[1003,1031,0],[1016,1039,1],[1018,1046,0],[1031,1054,1],[1033,1061,0],[1046,1069,1],[1048,1076,0],[1061,1084,1],[1063,1091,0],[1076,1099,1],[1078,1106,0],[1083,1110,0],[1091,1114,1],[1093,1121,0],[1106,1129,1],[1108,1136,0],[1121,1144,1],[1123,1151,0],[1136,1159,1],[1138,1166,0],[1151,1174,1],[1153,1181,0],[1166,1189,1],[1168,1196,0],[1181,1204,1],[1183,1211,0],[1196,1219,1],[1198,1226,0],[1211,1234,1],[1213,1241,0],[1226,1249,1],[1228,1256,0],[1241,1264,1],[1243,1271,0],[1256,1279,1],[1258,1286,0],[1271,1294,1],[1273,1301,0],[1286,1309,1],[1288,1316,0],[1301,1324,1],[1303,1331,0],[1316,1339,1],[1318,1346,0],[1332,1354,1],[1334,1362,0],[1347,1369,1],[1349,1377,0],[1362,1384,1],[1364,1393,0],[1379,1402,1],[1380,1409,0],[1394,1417,1],[1395,1424,0],[1407,1436,0],[1422,1451,0],[1437,1466,0]],"xm_south":[[360,0],[364,0],[368,0],[376,0],[382,0],[389,0],[397,0],[402,0],[407,0],[410,0],[415,0],[420,0],[426,0],[430,0],[434,0],[438,0],[442,0],[445,0],[449,0],[453,0],[457,0],[460,1],[463,0],[466,0],[469,0],[472,1],[475,0],[478,0],[481,0],[484,1],[488,0],[492,0],[496,1],[499,0],[502,0],[505,0],[508,1],[511,0],[514,0],[517,0],[520,1],[523,0],[526,0],[529,0],[532,1],[535,0],[538,0],[542,1],[545,0],[548,0],[552,1],[556,0],[559,0],[562,1],[565,0],[567,0],[573,0],[576,1],[581,0],[586,0],[593,0],[600,0],[607,0],[614,0],[621,0],[628,0],[636,0],[643,0],[650,0],[657,0],[664,0],[672,0],[679,0],[686,0],[693,0],[700,0],[708,0],[715,0],[722,0],[729,0],[736,0],[744,0],[751,0],[758,0],[765,0],[772,0],[780,0],[787,0],[794,0],[801,0],[808,0],[816,0],[823,0],[830,0],[837,0],[844,0],[852,0],[859,0],[866,0],[873,0],[880,0],[888,0],[895,0],[902,0],[909,0],[916,0],[924,0],[931,0],[938,0],[945,0],[952,0],[960,0],[967,0],[974,0],[981,0],[988,0],[996,0],[1002,0],[1006,0],[1010,0],[1013,0],[1017,0],[1020,0],[1024,0],[1027,0],[1031,0],[1034,0],[1038,0],[1041,0],[1045,0],[1048,0],[1052,0],[1055,0],[1059,0],[1062,0],[1066,0],[1069,0],[1073,0],[1076,0],[1080,0],[1083,0],[1087,0],[1090,0],[1094,0],[1097,0],[1101,0],[1104,0],[1108,0],[1111,0],[1115,0],[1118,0],[1122,0],[1125,0],[1129,0],[1132,0],[1136,0],[1140,0],[1143,0],[1148,0],[1153,0],[1159,0],[1164,0],[1169,0],[1174,0],[1178,0],[1182,0],[1187,0],[1192,0],[1196,0],[1200,0],[1203,0],[1206,0],[1209,0],[1215,0],[1220,0],[1226,0],[1231,0],[1238,0],[1243,0],[1249,0],[1255,0],[1261,0],[1267,0],[1271,0],[1275,0],[1280,0],[1286,0],[1292,0],[1297,0],[1303,0],[1308,0],[1312,0],[1316,0],[1320,0],[1325,0],[1331,0],[1337,0],[1344,0],[1350,0],[1357,0],[1363,0],[1369,0],[1376,0],[1383,0],[1389,0],[1395,0],[1403,0],[1413,0],[1419,0],[1431,0],[1443,0],[1455,0],[1462,0],[1476,0],[1490,0]]};
+const DEF={home:5,fast:1,plat:1,xfer:3,bmw:10,office:10,margin:10,td_xm:8,td_bm:10,xm_tc:18,bm_xm:2,xm_gt:5,xm_gg:9,xm_wl:11,xm_jm:13,xm_dp:15,xm_td:8};
+const LBL={home:'家→台電月台',fast:'快走可省',plat:'列車離站前幾分進站',xfer:'西門站內轉乘',bmw:'北門↔機捷北車步行',office:'站↔公司步行',margin:'打卡前預留',td_xm:'台電→西門',td_bm:'台電→北門',xm_tc:'西門↔土城',bm_xm:'北門→西門',xm_gt:'西門→古亭',xm_gg:'西門→公館',xm_wl:'西門→萬隆',xm_jm:'西門→景美',xm_dp:'西門→大坪林',xm_td:'西門→台電'};
+let nowOn=false,timer=null,S={...DEF},st={dir:'go',sel:null,work:'tc',mode:'arrive',t:'08:30',lt:'07:50',from:'tc',dest:'xm',bt:'17:30'};
+try{Object.assign(S,JSON.parse(localStorage.getItem('cm_s')||'{}'));Object.assign(st,JSON.parse(localStorage.getItem('cm_st')||'{}'))}catch(e){}
+if(S.v!==2){S.plat=1;S.v=2}
+if(!['xm','gt','td','gg','wl','jm','dp'].includes(st.dest))st.dest='xm';
+let LOG=[],cur=null;
+try{LOG=JSON.parse(localStorage.getItem('cm_log')||'[]');cur=JSON.parse(localStorage.getItem('cm_cur')||'null')}catch(e){}
+const saveLog=()=>{if(cur&&cur.act.some(a=>a!=null)){const i=LOG.findIndex(x=>x.id===cur.id);if(i>=0)LOG[i]=cur;else LOG.push(cur)}try{localStorage.setItem('cm_log',JSON.stringify(LOG));localStorage.setItem('cm_cur',JSON.stringify(cur))}catch(e){}};
+const nowM=()=>{const d=new Date();return d.getHours()*60+d.getMinutes()+d.getSeconds()/60};
+const today=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
+const started=()=>cur&&cur.act.some(a=>a!=null);
+function freshPlan(){const n=Math.floor(nowM());let p,lab;
+  if(st.dir==='go'){const w=st.work;p=go(n,w,w==='lk'?'direct':'any');lab=(w==='tc'?'土城':'林口')+' 上班'}
+  else{p=back(n,st.from,st.dest,'direct');lab=(st.from==='tc'?'土城':'林口')+' → '+DEST[st.dest][0]}
+  return p?{lab,plan:p.steps.map(s=>({b:s.b,t:s.t,s:s.s||'',c:s.c||'',dep:s.dep?1:0,walk:s.walk?1:0}))}:null}
+function recTL(){
+  if(!cur)return '';
+  if(!started()){const fp=freshPlan();if(!fp)return '<div class="verdict bad">現在已經沒有車</div>';cur.lab=fp.lab;cur.plan=fp.plan;cur.act=fp.plan.map(()=>null)}
+  const P=cur.plan,A=cur.act;let last=-1;A.forEach((a,i)=>{if(a!=null)last=i});const nextI=Math.min(last+1,P.length-1);
+  return `<h2>${cur.lab} · 記錄中</h2><div class="sm mut">走到就點「到了」，忘了可以補填或跳過</div><ol class="tl rec">`+P.map((s,i)=>{const a=A[i];const d=a!=null?Math.round(a)-s.t:0;
+    return `<li class="${s.walk?'walk':''}" style="--c:${s.c||'var(--line)'};--d:${s.c||'var(--ink)'}"><div class="t">${f(s.t)}</div><div class="rail">${s.walk?WALK:'<i class="dot"></i>'}</div><div class="x"><b>${s.dep?'搭 ':''}${s.b}</b>${s.s?'<div class="sm mut">'+s.s+'</div>':''}
+    <div class="rc">${a!=null?`<span class="done">實際 ${f(Math.round(a))}</span><span class="sm ${d>0?'bad':'good'}">${d===0?'準時':d>0?'晚 '+d+' 分':'早 '+(-d)+' 分'}</span><button class="mini" data-clr="${i}">清除</button>`
+    :`<button class="ck${i===nextI&&i>last?' nx':''}" data-rec="${i}">${s.dep?'上車了':'到了'}</button><label class="sm mut">補填 <input type="time" class="ed" data-ed="${i}"></label>`}</div></div></li>`}).join('')+
+    `</ol><div class="row"><button class="go" id="fin" style="margin:0">完成這趟</button><button class="ghost" id="drop">不記這趟</button></div>`;
+}
+const SEGKEY={'出門 → 到台電大樓站月台':'home','到西門 → 到板南線月台':'xfer','到西門 → 到綠線月台':'xfer','到北門 → 到機捷台北車站':'bmw','到機捷台北車站 → 到北門站':'bmw','到土城站 → 打卡':'office','到長庚醫院站 → 打卡':'office','離開公司 → 到土城站':'office','離開公司 → 到長庚醫院站':'office'};
+function stats(){const seg={},key={},board={};
+  LOG.forEach(tr=>{const P=tr.plan,A=tr.act;for(let i=1;i<P.length;i++){
+    if(P[i].dep&&A[i]!=null){const k='搭 '+P[i].b;(board[k]=board[k]||[]).push(A[i]-P[i].t)}
+    if(A[i]==null||A[i-1]==null||P[i].dep)continue;
+    const k=P[i-1].b+' → '+P[i].b,v=A[i]-A[i-1],pl=P[i].t-P[i-1].t;(seg[k]=seg[k]||[]).push([v,pl]);
+    if(SEGKEY[k])(key[SEGKEY[k]]=key[SEGKEY[k]]||[]).push(v)}});
+  return {seg,key,board}}
+const avg=a=>a.reduce((x,y)=>x+y,0)/a.length,r1=x=>(Math.round(x*10)/10).toFixed(1);
+function logHTML(){
+  const {seg,key,board}=stats();const n=LOG.length;
+  const sug=Object.entries(key).filter(([k,v])=>v.length>=3&&Math.abs(Math.ceil(avg(v))-S[k])>=1).map(([k,v])=>`<div class="alt">「${LBL[k]}」實際平均 ${r1(avg(v))} 分（${v.length} 次），設定是 ${S[k]} 分 <button class="mini" data-apply="${k}|${Math.ceil(avg(v))}">改成 ${Math.ceil(avg(v))} 分</button></div>`).join('');
+  const rowsS=Object.entries(seg).map(([k,v])=>`<tr><td>${k.replace(/搭 /,'')}</td><td>${r1(avg(v.map(x=>x[1])))}</td><td>${r1(avg(v.map(x=>x[0])))}</td><td>${v.length}</td></tr>`).join('');
+  const rowsB=Object.entries(board).map(([k,v])=>`<tr><td>${k}</td><td>${r1(avg(v))}</td><td>${v.length}</td></tr>`).join('');
+  const trips=LOG.slice().reverse().slice(0,30).map(tr=>{const done=tr.act.filter(a=>a!=null).length,fi=tr.act.findIndex(a=>a!=null),la=tr.act.length-1-tr.act.slice().reverse().findIndex(a=>a!=null);
+    return `<tr><td>${tr.date.slice(5)}</td><td>${tr.lab}</td><td>${f(Math.round(tr.act[fi]))}–${f(Math.round(tr.act[la]))}</td><td>${done}/${tr.act.length}</td><td><button class="mini" data-del="${tr.id}">刪</button></td></tr>`}).join('');
+  return `<summary>通勤紀錄與平均（${n} 趟）</summary>${n?'':'<p class="sm mut">按「我要出門了」或「我要離開了」開始記錄。沒點到的節點會留空，不影響其他段的平均。</p>'}${sug}
+  ${rowsS?`<h3>每段實際時間（分）</h3><div class="scroll"><table><thead><tr><th>段落</th><th>預估</th><th>實際平均</th><th>次數</th></tr></thead><tbody>${rowsS}</tbody></table></div>`:''}
+  ${rowsB?`<h3>上車時間 vs 時刻表（分，正數＝比時刻表晚）</h3><div class="scroll"><table><thead><tr><th>列車</th><th>平均差</th><th>次數</th></tr></thead><tbody>${rowsB}</tbody></table></div>`:''}
+  ${trips?`<h3>最近紀錄</h3><div class="scroll"><table><thead><tr><th>日期</th><th>路線</th><th>時間</th><th>已記</th><th></th></tr></thead><tbody>${trips}</tbody></table></div>`:''}
+  <h3>備份</h3><div class="row"><button class="ghost" id="exp">複製全部紀錄</button><button class="ghost" id="imp">貼上匯入</button></div><textarea id="io" rows="3" placeholder="匯入：把備份文字貼在這裡，再按「貼上匯入」"></textarea><div class="sm mut" id="iomsg"></div>`;
+}
+const updLog=()=>{if(document.activeElement&&document.activeElement.id==='io')return;const g=document.getElementById('log');if(g)g.innerHTML=logHTML()};
+const save=()=>{try{localStorage.setItem('cm_s',JSON.stringify(S));localStorage.setItem('cm_st',JSON.stringify(st))}catch(e){}};
+const f=m=>{m=((m%1440)+1440)%1440;return String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0')};
+const pm=s=>{const[a,b]=s.split(':').map(Number);return a*60+b};
+const DEST={xm:['西門',0,0],gt:['古亭','xm_gt',1],td:['台電','xm_td',1],gg:['公館','xm_gg',0],wl:['萬隆','xm_wl',0],jm:['景美','xm_jm',0],dp:['大坪林','xm_dp',0]};
+const nxt=(L,t,ok)=>L.find(e=>e[0]>=t&&(!ok||ok(e)));
+// step: {t,b,s,c,walk,wait}
+function walk(steps,t,mins,b,s){t+=mins;steps.push({t,b,s,walk:1});return t}
+function ride(steps,t,L,ok,mins,name,col,dest){
+  const e=nxt(L,t+S.plat,ok); if(!e)return null;
+  const arr=e[0]+mins;
+  steps.push({t:e[0],b:name,s:'列車約 '+f(e[0]-S.plat)+' 進站',c:col,wait:e[0]-t,dep:1});
+  steps.push({t:arr,b:dest.b,s:dest.s||'',c:col,arr:1});
+  return {t:arr,e}
+}
+function go(L,work,apPref,hm){
+  const st=[{t:L,b:'出門',s:hm!=null&&hm<S.home?'快走':'',walk:1}];let t=walk(st,L,hm==null?S.home:hm,'到台電大樓站月台','');
+  let r=ride(st,t,D.td_north,null,work==='tc'?S.td_xm:S.td_bm,'綠線往松山',"var(--g)",work==='tc'?{b:'到西門',s:'轉板南線（往頂埔月台）'}:{b:'到北門',s:'出站走到機捷台北車站'});
+  if(!r)return null;t=r.t;let direct=null;
+  if(work==='tc'){
+    t+=S.xfer;st.push({t,b:'到板南線月台',s:'站內轉乘 '+S.xfer+' 分',walk:1});
+    r=ride(st,t,D.xm_west,e=>!e[1],S.xm_tc,'板南線往頂埔',"var(--b)",{b:'到土城站',s:''});if(!r)return null;t=r.t;
+  }else{
+    t=walk(st,t,S.bmw,'到機捷台北車站','A1 月台');
+    const ok=apPref==='direct'?e=>e[2]===1:()=>1;
+    const e=nxt(D.ap_go,t+S.plat,ok);if(!e)return null;direct=e[2]===1;
+    st.push({t:e[0],b:'機捷 '+(e[2]?'直達車':'普通車（區間）'),s:'往長庚醫院 · 列車約 '+f(e[0]-S.plat)+' 進站',c:"var(--p)",wait:e[0]-t,dep:1});
+    st.push({t:e[1],b:'到長庚醫院站',s:'車程 '+(e[1]-e[0])+' 分',c:"var(--p)",arr:1});t=e[1];
+  }
+  t=walk(st,t,S.office,'打卡','');st[st.length-1].end=1;
+  return {steps:st,end:t,direct,leave:L}
+}
+function back(L,from,dest,apPref){
+  const [dn,key,shuttleOk]=DEST[dest];const ok=shuttleOk?()=>1:e=>!e[1];
+  const st=[{t:L,b:'離開公司',s:'',walk:1}];let t=L,direct=null;
+  if(from==='tc'){
+    t=walk(st,t,S.office,'到土城站','');
+    const r=ride(st,t,D.tc_east,null,S.xm_tc,'板南線往南港展覽館',"var(--b)",{b:'到西門',s:dest==='xm'?'':'轉綠線（往新店月台）'});if(!r)return null;t=r.t;
+    if(dest==='xm'){st[st.length-1].end=1;return {steps:st,end:t,leave:L}}
+    t+=S.xfer;st.push({t,b:'到綠線月台',s:'站內轉乘 '+S.xfer+' 分',walk:1});
+    const r2=ride(st,t,D.xm_south,ok,S[key],'綠線往新店',"var(--g)",{b:'到'+(dest==='td'?'台電大樓站':dn),s:''});if(!r2)return null;t=r2.t;
+  }else{
+    t=walk(st,t,S.office,'到長庚醫院站','A8 月台');
+    const okA=apPref==='direct'?e=>e[2]===1:()=>1;const e=nxt(D.ap_back,t+S.plat,okA);if(!e)return null;direct=e[2]===1;
+    st.push({t:e[0],b:'機捷 '+(e[2]?'直達車':'普通車（區間）'),s:'往台北車站 · 列車約 '+f(e[0]-S.plat)+' 進站',c:"var(--p)",wait:e[0]-t,dep:1});
+    st.push({t:e[1],b:'到機捷台北車站',s:'車程 '+(e[1]-e[0])+' 分',c:"var(--p)",arr:1});t=e[1];
+    t=walk(st,t,S.bmw,'到北門站','');
+    const m=dest==='td'?S.td_bm:S.bm_xm+(key?S[key]:0);
+    const r2=ride(st,t,D.bm_south,ok,m,'綠線往新店',"var(--g)",{b:'到'+(dest==='td'?'台電大樓站':dn),s:''});if(!r2)return null;t=r2.t;
+  }
+  st[st.length-1].end=1;return {steps:st,end:t,leave:L,direct}
+}
+function latest(D0,work,pref){let best=null;for(let L=D0-180;L<=D0;L++){const p=go(L,work,pref);if(p&&p.end<=D0-S.margin)best=p}return best}
+const WALK='<svg class="wk-i" viewBox="0 0 24 24" aria-label="走路"><circle cx="13.5" cy="4" r="2.2"/><path d="M10.2 8.6l3-1.1c.9-.3 1.8.1 2.2.9l1.3 2.7 2.6 1.1-.7 1.6-3.2-1.3-.8-1.6-1 3.6 2.4 2.6.9 5.4-1.8.3-.8-4.7-2.6-2.4-1.3 3.4-3.6 3.4-1.3-1.3 3.3-3.1 2.1-6.9-1.4.5-1.3 3-1.7-.7 1.6-3.6z"/></svg>';
+const tlHTML=p=>{let k=0;p.steps.forEach(s=>{if(s.dep)s.leg=k++});return '<ol class="tl">'+p.steps.map(s=>`<li class="${s.walk?'walk':''}" style="--c:${s.c||'var(--line)'};--d:${s.c||'var(--ink)'}"><div class="t">${f(s.t)}</div><div class="rail">${s.walk?WALK:'<i class="dot"></i>'}</div><div class="x"><b>${s.dep?'搭 ':''}${s.b}</b>${s.s?'<div class="sm mut">'+s.s+'</div>':''}${s.dep?(w=>`<span class="chip ${w>1?'w':''}">等車 ${w} 分</span>`)(Math.max(0,s.wait-S.plat)):''}</div></li>`).join('')+'</ol>'};
+const seg=(id,opts,cur)=>`<div class="seg" id="${id}">`+opts.map(([v,l])=>`<button data-v="${v}" aria-pressed="${v===cur}">${l}</button>`).join('')+'</div>';
+function ctl(){
+  const c=document.getElementById('ctl');
+  if(st.dir==='go'){
+    c.innerHTML=`<div class="lbl">今天去哪個院區</div>${seg('work',[['tc','土城'],['lk','林口']],st.work)}
+    <div class="lbl">幾點前要打卡</div><div class="row"><input type="time" id="t" value="${st.t}">${st.t!=='08:30'?'<button class="ghost" data-p="t830">改回 08:30</button>':''}</div>
+    <button class="go${nowOn?' on':''}" id="nowbtn">${nowOn?'記錄中 · 點一下結束':'我要出門了'}</button>`;
+  }else{
+    c.innerHTML=`<div class="lbl">從哪裡下班</div>${seg('from',[['tc','土城'],['lk','林口']],st.from)}
+    <div class="lbl">去哪裡</div>${seg('dest',Object.entries(DEST).map(([k,v])=>[k,v[0]]),st.dest)}
+    <div class="row"><span class="mut">離開公司</span><input type="time" id="bt" value="${st.bt}"><button class="ghost" data-p="bnow">現在</button></div>
+    <button class="go${nowOn?' on':''}" id="nowbtn">${nowOn?'記錄中 · 點一下結束':'我要離開了'}</button>`;
+  }
+}
+function verdictGo(p,target,label){
+  const slack=target-p.end;
+  return `<div class="verdict"><div class="sm mut">${label}</div><div class="big">${f(p.leave)}<span>出門 → 打卡</span>${f(p.end)}</div><div class="note">${slack>=0?`<span class="good">比 ${f(target)} 早 ${slack} 分</span>`:`<span class="bad">會遲到 ${-slack} 分（目標 ${f(target)}）</span>`} · 全程 ${p.end-p.leave} 分${p.direct===false?' · <span class="bad">搭普通車</span>':''}</div></div>`;
+}
+function render(){
+  document.querySelectorAll('#dir button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===st.dir));
+  const out=document.getElementById('out'),op=document.getElementById('opts');let h='',oh='';
+  if(st.dir==='go'){
+    const T=pm(st.t),work=st.work,pref=work==='lk'?'direct':'any';
+    const all=rows(T-150,T,L=>go(L,work,pref));
+    const ok=all.filter(x=>x.p.end<=T-S.margin),opts=ok.slice(-4);
+    const best=opts[opts.length-1];
+    if(nowOn){if(!started())h+=nowPanel(T,work,pref,all,best);h+=recTL();}
+    if(!best){h+='<div class="verdict bad">找不到能準時的班次</div>'}
+    else{
+      h+=`<h2>建議出門時間</h2><div class="sm mut">預留 ${S.margin} 分${work==='lk'?' · 只搭直達車':''} · 點一張看行程</div><div class="cards">`+opts.map(x=>{const sl=T-x.p.end;const s=st.sel!=null&&st.sel>=x.from&&st.sel<=x.to;const isB=x===best;
+        const rec=Math.max(x.from,x.to-1);return `<button class="card${s||(st.sel==null&&isB&&!nowOn)?' on':''}" data-sel="${rec}"><b>${f(rec)}</b><span>${f(x.p.end)} 打卡</span><span class="sm ${sl>=15?'good':''}">早 ${sl} 分</span></button>`}).join('')+'</div>';
+      if(work==='lk'){const pa=latest(T,'lk','any');if(pa&&pa.leave>best.to)h+=`<div class="alt"><b>錯過直達車：</b>最晚 ${f(pa.leave)} 出門搭普通車，${f(pa.end)} 打卡（早 ${T-pa.end} 分）</div>`}
+      const sel=st.sel!=null?go(st.sel,work,pref):(nowOn?null:go(Math.max(best.from,best.to-1),work,pref));
+      if(sel)h+=`<h2>${f(sel.leave)} 出門的行程</h2>`+tlHTML(sel);
+    }
+    oh=all.length?`<details class="tbl"><summary>每個出門時間 → 幾點到（完整表）</summary>${table(all.filter(x=>x.to>=T-100),T)}</details>`:'';
+  }else{
+    if(nowOn){out.innerHTML=recTL();op.innerHTML='';updLog();return}
+    const T=pm(st.bt);const p=back(T,st.from,st.dest,'direct'),pf=st.from==='lk'?back(T,'lk',st.dest,'any'):null;
+    const dn=DEST[st.dest][0];
+    if(!p)h='<div class="verdict bad">這個時間已經沒有車</div>';
+    else{h=`<div class="verdict"><div class="sm mut">${st.from==='tc'?'土城':'林口'} → ${dn}${st.from==='lk'?' · 等直達車':''}</div><div class="big">${f(T)}<span>離開 → 到${dn}</span>${f(p.end)}</div><div class="note">全程 ${p.end-T} 分${(()=>{const r=rows(T,T+40,L=>back(L,st.from,st.dest,'direct'))[0];return r&&r.to-T>1?` · 晚 ${r.to-1-T}–${r.to-T} 分離開也是 ${f(p.end)} 到，等車更短`:''})()}</div></div>`+tlHTML(p);
+      if(pf&&pf.end<p.end)h+=`<div class="alt"><b>不等直達：</b>搭普通車 ${f(pf.end)} 到，早 ${p.end-pf.end} 分</div>`;}
+    oh=tableBack(T-10,T+60);
+  }
+  const HM=s=>s.replace(/(\d+) 分/g,(m,n)=>{n=+n;return n>=60?`${n} 分 / ${Math.floor(n/60)} 小時 ${String(n%60).padStart(2,'0')} 分`:m});
+  out.innerHTML=HM(h);op.innerHTML=HM(oh);updLog();
+}
+function nowPanel(T,work,pref,all,best){
+  const d=new Date(),n=d.getHours()*60+d.getMinutes();
+  const p=go(n,work,pref),pf=go(n,work,pref,Math.max(0,S.home-S.fast));
+  if(!p)return '<div class="now bad">現在出門已經沒有車</div>';
+  const row=all.find(x=>n>=x.from&&n<=x.to),spare=row?row.to-n:0,sl=T-p.end;
+  const faster=pf&&pf.end<p.end;let cls,head,tip;
+  if(sl<0){cls='r';head=faster&&T-pf.end>=0?'快走！':'會遲到';tip=faster?`快走可搭上早一班，${f(pf.end)} 打卡（${T-pf.end>0?'早 '+(T-pf.end)+' 分':T===pf.end?'剛好，完全沒餘裕':'遲 '+(pf.end-T)+' 分'}）`:`照常走 ${f(p.end)} 打卡，遲 ${-sl} 分`}
+  else if(sl<S.margin){cls='y';head=faster?'走快一點':'有點趕';tip=faster?`快走可搭早一班，${f(pf.end)} 打卡，早 ${T-pf.end} 分`:`正常走 ${f(p.end)} 打卡，${sl?'只早 '+sl+' 分':'剛好準時'}，沒有更早的車可趕`}
+  else{cls='g';head='正常走就好';tip=`${f(p.end)} 打卡，早 ${sl} 分`+(spare>1?` · 建議 ${f(n+spare-1)} 出門，月台少等`:' · 現在出門剛好')+(faster?` · 快走可以早一班（${f(pf.end)}）`:'')}
+  const bR=best?Math.max(best.from,best.to-1):null,lw=best?bR-n:null;
+  return `<div class="now ${cls}"><div class="sm">現在 ${f(n)} · ${lw==null?'':lw>=0?'距 '+f(bR)+' 出門還有 '+lw+' 分':'已過 '+f(bR)+' '+(-lw)+' 分'}</div><div class="nb">${head}</div><div>${tip}</div></div>`;
+}
+function rows(from,to,fn){const r=[];let last=null;for(let L=from;L<=to;L++){const p=fn(L);if(!p)continue;const key=p.end;if(last&&last.key===key){last.to=L;last.p=p}else{last={key,from:L,to:L,p};r.push(last)}}return r}
+function table(r,target){
+  const work=st.work;if(!r.length)return'';
+  return `<div class="sm mut" style="margin:4px 0 8px">同一個區間出門都搭到同一班車${work==='lk'?'（直達車）':''}，點一列看行程</div><div class="scroll"><table><thead><tr><th>出門</th><th>台電搭</th><th>${work==='tc'?'西門搭':'機捷搭'}</th><th>打卡</th><th>餘裕</th></tr></thead><tbody>`+
+  r.map(x=>{const d=x.p.steps.filter(s=>s.dep);const sl=target-x.p.end;const sel=st.sel!=null&&st.sel>=x.from&&st.sel<=x.to;
+  return `<tr data-sel="${x.to}" class="${sel?'sel':''}"><td>${f(x.from)}${x.to>x.from?'–'+f(x.to):''}</td><td>${f(d[0].t)}</td><td>${f(d[1].t)}</td><td>${f(x.p.end)}</td><td class="${sl<S.margin?'bad':''}">${sl>=0?'早 '+sl+' 分':'遲 '+(-sl)+' 分'}</td></tr>`}).join('')+'</tbody></table></div>';
+}
+function tableBack(a,b){
+  const r=rows(a,b,L=>back(L,st.from,st.dest,'direct'));if(!r.length)return'';const cur=pm(st.bt);
+  return `<h2>幾點離開 → 幾點到</h2><div class="scroll"><table><thead><tr><th>離開</th><th>第一段搭</th><th>第二段搭</th><th>到達</th></tr></thead><tbody>`+
+  r.map(x=>{const d=x.p.steps.filter(s=>s.dep);return `<tr data-b="${x.to}" class="${cur>=x.from&&cur<=x.to?'sel':''}"><td>${f(x.from)}${x.to>x.from?'–'+f(x.to):''}</td><td>${f(d[0].t)}</td><td>${d[1]?f(d[1].t):'—'}</td><td>${f(x.p.end)}</td></tr>`}).join('')+'</tbody></table></div>';
+}
+function grid(){document.getElementById('grid').innerHTML=Object.keys(DEF).map(k=>`<label>${LBL[k]}<span><input type="number" min="0" max="60" id="s_${k}" value="${S[k]}"> 分</span></label>`).join('')}
+document.addEventListener('click',e=>{
+  if(e.target.closest('#log summary,#io'))return;const b=e.target.closest('button,tr[data-sel],tr[data-b]');if(!b)return;
+  const g=b.parentElement&&b.parentElement.id;
+  if(b.dataset.sel){st.sel=+b.dataset.sel;}
+  else if(b.id==='nowbtn'||b.id==='fin'){if(nowOn){saveLog();cur=null;nowOn=false;clearInterval(timer)}else{nowOn=true;st.sel=null;cur={id:Date.now(),date:today(),dir:st.dir,lab:'',plan:[],act:[]};timer=setInterval(render,20000)}saveLog();ctl();}
+  else if(b.id==='drop'){if(cur){LOG=LOG.filter(x=>x.id!==cur.id)}cur=null;nowOn=false;clearInterval(timer);saveLog();ctl();}
+  else if(b.dataset.rec!=null){cur.act[+b.dataset.rec]=nowM();saveLog();}
+  else if(b.dataset.clr!=null){cur.act[+b.dataset.clr]=null;if(!started())LOG=LOG.filter(x=>x.id!==cur.id);saveLog();}
+  else if(b.dataset.del){LOG=LOG.filter(x=>x.id!=b.dataset.del);saveLog();}
+  else if(b.dataset.apply){const[k,v]=b.dataset.apply.split('|');S[k]=+v;grid();}
+  else if(b.id==='exp'){const s=JSON.stringify(LOG);const io=document.getElementById('io');io.value=s;navigator.clipboard&&navigator.clipboard.writeText(s).then(()=>document.getElementById('iomsg').textContent='已複製，貼到記事本保存',()=>{io.select();document.getElementById('iomsg').textContent='請長按文字框手動複製'});return}
+  else if(b.id==='imp'){const msg=document.getElementById('iomsg');try{const arr=JSON.parse(document.getElementById('io').value);if(!Array.isArray(arr))throw 0;let k=0;arr.forEach(x=>{if(x&&x.id&&Array.isArray(x.plan)&&Array.isArray(x.act)&&!LOG.some(y=>y.id===x.id)){LOG.push(x);k++}});LOG.sort((a,b)=>a.id-b.id);saveLog();render();document.getElementById('iomsg').textContent='匯入 '+k+' 趟';}catch(e){msg.textContent='格式不對，請貼上「複製全部紀錄」的文字'}return}
+  else if(b.dataset.b){st.bt=f(+b.dataset.b);ctl();}
+  else if(b.id==='reset'){S={...DEF};grid();}
+  else if(b.dataset.p){const p=b.dataset.p;const n=new Date(),now=f(n.getHours()*60+n.getMinutes());
+    if(p==='bnow'){st.bt=now}else if(p==='t830'){st.t='08:30';st.sel=null}ctl();}
+  else if(['dir','work','mode','from','dest'].includes(g)){st[g]=b.dataset.v;if(g==='work')st.sel=null;if(g==='dir'||g==='work')ctl();else b.parentElement.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b));if(g==='mode')ctl();}
+  else return;
+  save();render();
+});
+document.addEventListener('input',e=>{const t=e.target;if(t.dataset&&t.dataset.ed!=null){if(t.value&&cur){cur.act[+t.dataset.ed]=pm(t.value);saveLog();render()}return}if(t.id==='io')return;if(t.id==='t'&&t.value){st.t=t.value;st.sel=null;const r=document.querySelector('[data-p=t830]');if((st.t!=='08:30')!==!!r){ctl();document.getElementById('t').focus()}}else if(t.id==='bt'&&t.value)st.bt=t.value;else if(t.id.startsWith('s_')){const v=parseInt(t.value);if(!isNaN(v))S[t.id.slice(2)]=v}else return;save();render()});
+if(cur){nowOn=true;st.dir=cur.dir||st.dir;timer=setInterval(render,20000)}
+grid();ctl();render();
+{const d=new Date().getDay(),w=document.getElementById('wk');if(d===0||d===6){w.classList.add('on');w.innerHTML='<b>今天是週末</b>，這裡用的是平日時刻表，算出來的時間不準，請另外確認。'}}
+}
+</script></div></body></html>
